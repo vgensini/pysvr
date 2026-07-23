@@ -1,32 +1,92 @@
 !    -*- f90 -*-
 ! Note: the context of this file is case sensitive.
 
-python module cape_4D_plevs ! in 
+python module cape_4D_plevs ! in
     interface  ! in :cape_4D_plevs
+        subroutine selectparcel(prs,tmk,qvp,ter,sfp,sftmk,sfqvp,i3dflag,t,i,j,miy,mjx,mkzh,mt,kpar1,kpar2,qvppari,tmkpari,prspari,ghtpari) ! in :cape_4D_plevs:cape_4D_plevs.f
+            double precision dimension(mkzh,mt,miy,mjx),intent(in) :: prs
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: tmk
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: qvp
+            double precision dimension(miy,mjx),depend(miy,mjx),intent(in) :: ter
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sfp
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sftmk
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sfqvp
+            integer,intent(in) :: i3dflag
+            integer,intent(in) :: t
+            integer,intent(in) :: i
+            integer,intent(in) :: j
+            integer, optional,check(shape(prs, 2) == miy),depend(prs) :: miy=shape(prs, 2)
+            integer, optional,check(shape(prs, 3) == mjx),depend(prs) :: mjx=shape(prs, 3)
+            integer, optional,check(shape(prs, 0) == mkzh),depend(prs) :: mkzh=shape(prs, 0)
+            integer, optional,check(shape(prs, 1) == mt),depend(prs) :: mt=shape(prs, 1)
+            integer,intent(out) :: kpar1
+            integer,intent(out) :: kpar2
+            double precision,intent(out) :: qvppari
+            double precision,intent(out) :: tmkpari
+            double precision,intent(out) :: prspari
+            double precision,intent(out) :: ghtpari
+        end subroutine selectparcel
+        subroutine parcelcape(prs,tmk,qvp,ght,ter,sfp,sftmk,i3dflag,t,i,j,miy,mjx,mkzh,mt,kpar1,kpar2,qvppari,tmkpari,prspari,ghtpari,psadithte,psadiprs,psaditmk,capeout,cinout,lclout,lfcout,elout,pghtout,lcltout,eltout,klclout,klfcout,kelout) ! in :cape_4D_plevs:cape_4D_plevs.f
+            double precision dimension(mkzh,mt,miy,mjx),intent(in) :: prs
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: tmk
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: qvp
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: ght
+            double precision dimension(miy,mjx),depend(miy,mjx),intent(in) :: ter
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sfp
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sftmk
+            integer,intent(in) :: i3dflag
+            integer,intent(in) :: t
+            integer,intent(in) :: i
+            integer,intent(in) :: j
+            integer, optional,check(shape(prs, 2) == miy),depend(prs) :: miy=shape(prs, 2)
+            integer, optional,check(shape(prs, 3) == mjx),depend(prs) :: mjx=shape(prs, 3)
+            integer, optional,check(shape(prs, 0) == mkzh),depend(prs) :: mkzh=shape(prs, 0)
+            integer, optional,check(shape(prs, 1) == mt),depend(prs) :: mt=shape(prs, 1)
+            integer,intent(in) :: kpar1
+            integer,intent(in) :: kpar2
+            double precision,intent(in) :: qvppari
+            double precision,intent(in) :: tmkpari
+            double precision,intent(in) :: prspari
+            double precision,intent(in) :: ghtpari
+            double precision dimension(150) :: psadithte
+            double precision dimension(150) :: psadiprs
+            double precision dimension(150,150) :: psaditmk
+            double precision,intent(out) :: capeout
+            double precision,intent(out) :: cinout
+            double precision,intent(out) :: lclout
+            double precision,intent(out) :: lfcout
+            double precision,intent(out) :: elout
+            double precision,intent(out) :: pghtout
+            double precision,intent(out) :: lcltout
+            double precision,intent(out) :: eltout
+            integer,intent(out) :: klclout
+            integer,intent(out) :: klfcout
+            integer,intent(out) :: kelout
+        end subroutine parcelcape
         subroutine dcapecalc3d(prs,tmk,qvp,ght,ter,sfp,sftmk,sfqvp,i3dflag,ter_follow,psafile,cape,cin,lcl,lfc,el,pght,lclt,elt,miy,mjx,mkzh,mt) ! in :cape_4D_plevs:cape_4D_plevs.f
             double precision dimension(mkzh,mt,miy,mjx),intent(in) :: prs
-            double precision dimension(mkzh,mt,miy,mjx),depend(mkzh,mt,miy,mjx),intent(in) :: tmk
-            double precision dimension(mkzh,mt,miy,mjx),depend(mkzh,mt,miy,mjx),intent(in) :: qvp
-            double precision dimension(mkzh,mt,miy,mjx),depend(mkzh,mt,miy,mjx),intent(in) :: ght
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: tmk
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: qvp
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: ght
             double precision dimension(miy,mjx),depend(miy,mjx),intent(in) :: ter
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(in) :: sfp
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(in) :: sftmk
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(in) :: sfqvp
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sfp
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sftmk
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sfqvp
             integer,intent(in) :: i3dflag
             integer,intent(in) :: ter_follow
             character*(*),intent(in) :: psafile
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: cape
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: cin
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: lcl
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: lfc
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: el
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: pght
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: lclt
-            double precision dimension(mt,miy,mjx),depend(mt,miy,mjx),intent(out) :: elt
-            integer, optional,check(shape(prs,2)==miy),depend(prs) :: miy=shape(prs,2)
-            integer, optional,check(shape(prs,3)==mjx),depend(prs) :: mjx=shape(prs,3)
-            integer, optional,check(shape(prs,0)==mkzh),depend(prs) :: mkzh=shape(prs,0)
-            integer, optional,check(shape(prs,1)==mt),depend(prs) :: mt=shape(prs,1)
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: cape
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: cin
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: lcl
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: lfc
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: el
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: pght
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: lclt
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: elt
+            integer, optional,check(shape(prs, 2) == miy),depend(prs) :: miy=shape(prs, 2)
+            integer, optional,check(shape(prs, 3) == mjx),depend(prs) :: mjx=shape(prs, 3)
+            integer, optional,check(shape(prs, 0) == mkzh),depend(prs) :: mkzh=shape(prs, 0)
+            integer, optional,check(shape(prs, 1) == mt),depend(prs) :: mt=shape(prs, 1)
         end subroutine dcapecalc3d
         function tonpsadiabat(thte,prs,psadithte,psadiprs,psaditmk,gamma) ! in :cape_4D_plevs:cape_4D_plevs.f
             double precision :: thte
@@ -46,10 +106,10 @@ python module cape_4D_plevs ! in
         subroutine dpfcalc(prs,sfp,pf,miy,mjx,mkzh,ter_follow) ! in :cape_4D_plevs:cape_4D_plevs.f
             double precision dimension(mkzh,miy,mjx) :: prs
             double precision dimension(miy,mjx),depend(miy,mjx) :: sfp
-            double precision dimension(mkzh,miy,mjx),depend(mkzh,miy,mjx) :: pf
-            integer, optional,check(shape(prs,1)==miy),depend(prs) :: miy=shape(prs,1)
-            integer, optional,check(shape(prs,2)==mjx),depend(prs) :: mjx=shape(prs,2)
-            integer, optional,check(shape(prs,0)==mkzh),depend(prs) :: mkzh=shape(prs,0)
+            double precision dimension(mkzh,miy,mjx),depend(miy,mkzh,mjx) :: pf
+            integer, optional,check(shape(prs, 1) == miy),depend(prs) :: miy=shape(prs, 1)
+            integer, optional,check(shape(prs, 2) == mjx),depend(prs) :: mjx=shape(prs, 2)
+            integer, optional,check(shape(prs, 0) == mkzh),depend(prs) :: mkzh=shape(prs, 0)
             integer :: ter_follow
         end subroutine dpfcalc
         function virtual(temp,ratmix) ! in :cape_4D_plevs:cape_4D_plevs.f
@@ -57,8 +117,15 @@ python module cape_4D_plevs ! in
             double precision :: ratmix
             double precision :: virtual
         end function virtual
-    end interface 
+        function wetbulb(temp,pres,qv) ! in :cape_4D_plevs:cape_4D_plevs.f
+            double precision :: temp
+            double precision :: pres
+            double precision :: qv
+            double precision :: wetbulb
+        end function wetbulb
+    end interface
 end python module cape_4D_plevs
 
-! This file was auto-generated with f2py (version:2).
-! See http://cens.ioc.ee/projects/f2py2e/
+! This file was auto-generated with f2py (version:1.26.0).
+! See:
+! https://web.archive.org/web/20140822061353/http://cens.ioc.ee/projects/f2py2e			

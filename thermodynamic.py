@@ -111,6 +111,8 @@ def cape_plev_4D(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,parcel):
         cape_type = 4
     elif parcel == 'ML3km': # 100mb MLCAPE in lowest 3km 
         cape_type = 5
+    elif parcel == 'DOWN': # Downdraft CAPE
+        cape_type = 7
     #test to make sure vertical pressure is top down
     plevtest = prs_mb[0,:,0,0]
     sortedplev = numpy.sort(plevtest)
