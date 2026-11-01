@@ -28,6 +28,7 @@ c     2021-Jan-8  - K. Hoogewind - modified to output EL height and T
 c     2021-Jan-20 - K. Hoogewind - added sb/ml 3km cape, mucape 0 to
 c                                  -20C
 c     2026-Jul-30 - R. Fritzen - added DCAPE (I3DFLAG = 7), refactor
+c     2026-Nov-1  - R. Fritzen - Added Effective Layer Search 
 c
 c-------------------------------------------------------------------
 c  SUBROUTINE SELECTPARCEL(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,SFQVP,
@@ -864,6 +865,165 @@ c
 c
       RETURN
       END
+	  
+c-------------------------------------------------------------------
+c     SUBROUTINE EFFECTIVELAYER3D(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,
+c    +     SFQVP,PSAFILE,EFFBOTP,EFFTOPP,EFFBOTZ,EFFTOPZ,
+c    +     MIY,MJX,MKZH)
+c
+c INPUT:
+c---------
+c PRS(MKZH,MJX,MIY): Pressure levels (hPa)
+c TMK(MKZH,MJX,MIY): Temperature on levels (K)
+c QVP(MKZH,MJX,MIY): Mixing ratio (kg/kg)
+c GHT(MKZH,MJX,MIY): Geopotential height (m)
+c      TER(MJX,MIY): Terrain height (m)
+c      SFP(MJX,MIY): Surface pressure (hPa)
+c    SFTMK(MJX,MIY): Near-surface temperature (e.g., 2m) (K)
+c    SFQVP(MJX,MIY): Near-surface mixing ratio (e.g., 2m) (kg/kg)
+c     
+c
+c OUTPUT:
+c---------
+c
+c     EFFBOTP(MJX,MIY): Effective Layer Bottom (Pa)
+c     EFFTOPP(MJX,MIY): Effective Layer Top (Pa)
+c     EFFBOTZ(MJX,MIY): Effective Layer Bottom (m)
+c     EFFTOPZ(MJX,MIY): Effective Layer Top (m)
+c
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+c NOTE: This routine does not handle missing values (they will be 
+c       passed in as if they were real values).
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+c !INTERFACE:
+c ------------------------------------------------------------------
+C NCLFORTSTART
+c
+      SUBROUTINE EFFECTIVELAYER3D(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,
+     +     SFQVP,PSAFILE,EFFBOTP,EFFTOPP,EFFBOTZ,EFFTOPZ,
+     +     MIY,MJX,MKZH)
+      IMPLICIT NONE
+      INTEGER MIY,MJX,MKZH
+      DOUBLE PRECISION PRS(MKZH,MIY,MJX)
+      DOUBLE PRECISION TMK(MKZH,MIY,MJX)
+      DOUBLE PRECISION QVP(MKZH,MIY,MJX)
+      DOUBLE PRECISION GHT(MKZH,MIY,MJX)
+      DOUBLE PRECISION TER(MIY,MJX)
+      DOUBLE PRECISION SFP(MIY,MJX)
+      DOUBLE PRECISION SFTMK(MIY,MJX)
+      DOUBLE PRECISION SFQVP(MIY,MJX)
+      DOUBLE PRECISION EFFBOTP(MIY,MJX)
+      DOUBLE PRECISION EFFTOPP(MIY,MJX)
+      DOUBLE PRECISION EFFBOTZ(MIY,MJX)
+      DOUBLE PRECISION EFFTOPZ(MIY,MJX)
+      CHARACTER*(*) PSAFILE
+C NCLEND
+c Local variables
+      intent(out) EFFBOTP,EFFTOPP,EFFBOTZ,EFFTOPZ
+      INTEGER I,J,K,KPAR1,KPAR2,I3DFLAG
+      INTEGER KLCLOUT,KLFCOUT,KELOUT
+      INTEGER LAYERSTART,LAYERDONE
+      DOUBLE PRECISION CAPEOUT,CINOUT,LCLOUT,LFCOUT,ELOUT
+      DOUBLE PRECISION PGHTOUT,LCLTOUT,ELTOUT
+      DOUBLE PRECISION QVPPARI,TMKPARI,PRSPARI,GHTPARI
+      DOUBLE PRECISION PSADITHTE(150),PSADIPRS(150)
+      DOUBLE PRECISION PSADITMK(150,150)
+      DOUBLE PRECISION CAPETHRESH,CINTHRESH
+
+      CAPETHRESH = 100.D0
+      CINTHRESH = 250.D0
+c	  We use the surface CAPE for this calculation
+      I3DFLAG = 0
+
+c     Load the pseudoadiabat lookup table once for the full domain.
+      CALL DLOOKUP_TABLE(PSADITHTE,PSADIPRS,PSADITMK,PSAFILE)
+
+      DO J = 1,MJX
+         DO I = 1,MIY
+            EFFBOTP(I,J) = -9999.D0
+            EFFTOPP(I,J) = -9999.D0
+            EFFBOTZ(I,J) = -9999.D0
+            EFFTOPZ(I,J) = -9999.D0
+            LAYERSTART = 0
+            LAYERDONE = 0
+
+c           First candidate is the near-surface parcel.
+            IF ((SFP(I,J).GT.0.D0).AND.
+     +          (SFTMK(I,J).GT.150.D0).AND.
+     +          (SFTMK(I,J).LT.350.D0).AND.
+     +          (SFQVP(I,J).GE.0.D0)) THEN
+               KPAR1 = MKZH
+               KPAR2 = MKZH
+               QVPPARI = SFQVP(I,J)
+               TMKPARI = SFTMK(I,J)
+               PRSPARI = SFP(I,J)
+               GHTPARI = TER(I,J)
+
+               CALL PARCELCAPE(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,
+     +              I3DFLAG,I,J,MIY,MJX,MKZH,KPAR1,KPAR2,
+     +              QVPPARI,TMKPARI,PRSPARI,GHTPARI,PSADITHTE,
+     +              PSADIPRS,PSADITMK,CAPEOUT,CINOUT,LCLOUT,
+     +              LFCOUT,ELOUT,PGHTOUT,LCLTOUT,ELTOUT,
+     +              KLCLOUT,KLFCOUT,KELOUT)
+
+               IF ((CAPEOUT.GE.CAPETHRESH).AND.
+     +             (CINOUT.LE.CINTHRESH)) THEN
+                  LAYERSTART = 1
+                  EFFBOTP(I,J) = SFP(I,J)
+                  EFFBOTZ(I,J) = 0.D0
+                  EFFTOPP(I,J) = SFP(I,J)
+                  EFFTOPZ(I,J) = 0.D0
+               END IF
+            END IF
+
+c           Model levels are stored top-down: MKZH is lowest.
+c           Skip below-ground or levels that will be invalid
+            DO K = MKZH,1,-1
+               IF (LAYERDONE.EQ.0) THEN
+                  IF ((PRS(K,I,J).GT.0.D0).AND.
+     +                (PRS(K,I,J).LE.SFP(I,J)).AND.
+     +                (TMK(K,I,J).GT.150.D0).AND.
+     +                (TMK(K,I,J).LT.350.D0).AND.
+     +                (QVP(K,I,J).GE.0.D0).AND.
+     +                (GHT(K,I,J).GE.TER(I,J))) THEN
+                     KPAR1 = K
+                     KPAR2 = K
+                     QVPPARI = QVP(K,I,J)
+                     TMKPARI = TMK(K,I,J)
+                     PRSPARI = PRS(K,I,J)
+                     GHTPARI = GHT(K,I,J)
+
+                     CALL PARCELCAPE(PRS,TMK,QVP,GHT,TER,SFP,
+     +                    SFTMK,I3DFLAG,I,J,MIY,MJX,MKZH,
+     +                    KPAR1,KPAR2,QVPPARI,TMKPARI,PRSPARI,
+     +                    GHTPARI,PSADITHTE,PSADIPRS,PSADITMK,
+     +                    CAPEOUT,CINOUT,LCLOUT,LFCOUT,ELOUT,
+     +                    PGHTOUT,LCLTOUT,ELTOUT,KLCLOUT,
+     +                    KLFCOUT,KELOUT)
+
+                     IF ((CAPEOUT.GE.CAPETHRESH).AND.
+     +                   (CINOUT.LE.CINTHRESH)) THEN
+                        IF (LAYERSTART.EQ.0) THEN
+                           LAYERSTART = 1
+                           EFFBOTP(I,J) = PRS(K,I,J)
+                           EFFBOTZ(I,J) = GHT(K,I,J)-TER(I,J)
+                        END IF
+                        EFFTOPP(I,J) = PRS(K,I,J)
+                        EFFTOPZ(I,J) = GHT(K,I,J)-TER(I,J)
+                     ELSE IF (LAYERSTART.EQ.1) THEN
+c                       First failure above the layer ends the layer.
+                        LAYERDONE = 1
+                     END IF
+                  END IF
+               END IF
+            END DO
+         END DO
+      END DO
+
+      RETURN
+      END
+	  
 c                                                                     c
 c*********************************************************************c
 c                                                                     c

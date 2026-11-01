@@ -84,6 +84,24 @@ python module cape_3D_plevs ! in
             integer, optional,check(shape(prs, 2) == mjx),depend(prs) :: mjx=shape(prs, 2)
             integer, optional,check(shape(prs, 0) == mkzh),depend(prs) :: mkzh=shape(prs, 0)
         end subroutine dcapecalc3d
+		subroutine effectivelayer3d(prs,tmk,qvp,ght,ter,sfp,sftmk,sfqvp,psafile,effbotp,efftopp,effbotz,efftopz,miy,mjx,mkzh) ! in :cape_3D_plevs:cape_3D_plevs.f
+            double precision dimension(mkzh,miy,mjx),intent(in) :: prs
+            double precision dimension(mkzh,miy,mjx),depend(mjx,mkzh,miy),intent(in) :: tmk
+            double precision dimension(mkzh,miy,mjx),depend(mjx,mkzh,miy),intent(in) :: qvp
+            double precision dimension(mkzh,miy,mjx),depend(mjx,mkzh,miy),intent(in) :: ght
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(in) :: ter
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(in) :: sfp
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(in) :: sftmk
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(in) :: sfqvp
+            character*(*),intent(in) :: psafile
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(out) :: effbotp
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(out) :: efftopp
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(out) :: effbotz
+            double precision dimension(miy,mjx),depend(mjx,miy),intent(out) :: efftopz
+            integer,optional,check(shape(prs,1)==miy),depend(prs) :: miy=shape(prs,1)
+            integer,optional,check(shape(prs,2)==mjx),depend(prs) :: mjx=shape(prs,2)
+            integer,optional,check(shape(prs,0)==mkzh),depend(prs) :: mkzh=shape(prs,0)		
+		end subroutine effectivelayer3d		
         function tonpsadiabat(thte,prs,psadithte,psadiprs,psaditmk,gamma) ! in :cape_3D_plevs:cape_3D_plevs.f
             double precision :: thte
             double precision :: prs

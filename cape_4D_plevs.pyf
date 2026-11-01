@@ -88,6 +88,25 @@ python module cape_4D_plevs ! in
             integer, optional,check(shape(prs, 0) == mkzh),depend(prs) :: mkzh=shape(prs, 0)
             integer, optional,check(shape(prs, 1) == mt),depend(prs) :: mt=shape(prs, 1)
         end subroutine dcapecalc3d
+		subroutine effectivelayer3d(prs,tmk,qvp,ght,ter,sfp,sftmk,sfqvp,psafile,effbotp,efftopp,effbotz,efftopz,miy,mjx,mkzh,mt) ! in :cape_4D_plevs:cape_4D_plevs.f
+            double precision dimension(mkzh,mt,miy,mjx),intent(in) :: prs
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: tmk
+            double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: qvp
+			double precision dimension(mkzh,mt,miy,mjx),depend(miy,mt,mkzh,mjx),intent(in) :: ght
+            double precision dimension(miy,mjx),depend(miy,mjx),intent(in) :: ter
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sfp
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sftmk
+            double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(in) :: sfqvp
+			character*(*),intent(in) :: psafile
+			double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: effbotp
+			double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: efftopp
+			double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: effbotz
+			double precision dimension(mt,miy,mjx),depend(miy,mt,mjx),intent(out) :: efftopz
+            integer, optional,check(shape(prs, 2) == miy),depend(prs) :: miy=shape(prs, 2)
+            integer, optional,check(shape(prs, 3) == mjx),depend(prs) :: mjx=shape(prs, 3)
+            integer, optional,check(shape(prs, 0) == mkzh),depend(prs) :: mkzh=shape(prs, 0)
+            integer, optional,check(shape(prs, 1) == mt),depend(prs) :: mt=shape(prs, 1)			
+		end subroutine effectivelayer3d
         function tonpsadiabat(thte,prs,psadithte,psadiprs,psaditmk,gamma) ! in :cape_4D_plevs:cape_4D_plevs.f
             double precision :: thte
             double precision :: prs
