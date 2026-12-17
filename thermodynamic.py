@@ -3,7 +3,7 @@ from pysvr import cape_3D_plevs
 from pysvr import cape_4D_plevs
 import numpy
 
-__all__ = ['frzlvl','cape_plev_3D','cape_plev_4D']
+__all__ = ['frzlvl','cape_plev_3D','cape_plev_4D','effective_layer_3D','effective_layer_4D']
 
 
 lookup_file = pysvr.__path__[0]+ '/psadilookup.dat'
@@ -62,6 +62,8 @@ def cape_plev_3D(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,parcel):
         cape_type = 4
     elif parcel == 'ML3km': # 100mb MLCAPE in lowest 3km 
         cape_type = 5
+    elif parcel == 'DOWN': # Downdraft CAPE
+        cape_type = 7        
 
     #test to make sure vertical pressure is top down
     plevtest = prs_mb[:,0,0]
@@ -111,6 +113,8 @@ def cape_plev_4D(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,parcel):
         cape_type = 4
     elif parcel == 'ML3km': # 100mb MLCAPE in lowest 3km 
         cape_type = 5
+    elif parcel == 'DOWN': # Downdraft CAPE
+        cape_type = 7
     #test to make sure vertical pressure is top down
     plevtest = prs_mb[0,:,0,0]
     sortedplev = numpy.sort(plevtest)
@@ -202,3 +206,75 @@ def dcape_plev_4D(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,lookup_file=loo
     dcape,dcin,dlcl,dlfc,delh,dpght,dlclt,delt = dcapecalc_plev_4D.dcapecalc3d(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,cape_type,ter_follow,lookup_file)
     return dcape,dcin
 
+def effective_layer_3D(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,lookup_file=lookup_file):
+    '''
+    input
+    -----
+    prs_mb:3D array (plev,lat,lon) of pressure on vertical levels (mb)
+    tmp: 3D array (plev,lat,lon) of temperature on vertical levels (K)
+    mixr: 3D array (plev,lat,lon) of water vapor mixing ratio on vertical levels (kg/kg)
+    hgt: 3D array (plev,lat,lon) of geopotential height on vertical levels (m)
+    ter: 2D array (lat,lon) terrain height/orog (m)
+    psfc_mb: 2D array (lat,lon) surface pressure (mb)
+    sfc_t: 2D array (lat,lon) near-surface (e.g. 2m ) temperature (K)
+    sfc_mixr: 2D array (lat,lon) near-surface (e.g. 2m ) mixing ratio (kg/kg) 
+
+    ** order needs to be top down for vertical dimension **
+
+    output
+    ------
+    effbot_p: 2D array of effective layer bottom (mb)
+    efftop_p: 2D array of effective layer top (mb)
+    effbot_z: 2D array of effective layer bottom height (m)
+    efftop_z: 2D array of effective layer top height (m)
+    ''' 
+    #test to make sure vertical pressure is top down
+    plevtest = prs_mb[:,0,0]
+    sortedplev = numpy.sort(plevtest)
+    if numpy.array_equal(plevtest,sortedplev) == False:
+        print('Warning, your data are not sorted by pressure increasing (top down). Inverting...')
+        prs_mb = prs_mb[::-1,:,:]
+        tmp = tmp[::-1,:,:]
+        mixr = mixr[::-1,:,:]
+        hgt = hgt[::-1,:,:]
+
+    effbot_p,efftop_p,effbot_z,efftop_z = cape_3D_plevs.effectivelayer3d(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,lookup_file)
+    return effbot_p,efftop_p,effbot_z,efftop_z
+
+def effective_layer_4D(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,lookup_file=lookup_file):
+    '''
+    input
+    -----
+    prs_mb:4D array (time,plev,lat,lon) of pressure on vertical levels (mb)
+    tmp: 4D array (time,plev,lat,lon) of temperature on vertical levels (K)
+    mixr: 3D array (time,plev,lat,lon) of water vapor mixing ratio on vertical levels (kg/kg)
+    hgt: 4D array (time,plev,lat,lon) of geopotential height on vertical levels (m)
+    ter: 2D array (lat,lon) terrain height/orog (m)
+    psfc_mb: 3D array (time,lat,lon) surface pressure (mb)
+    sfc_t: 3D array (time,lat,lon) near-surface (e.g. 2m ) temperature (K)
+    sfc_mixr: 3D array (time,lat,lon) near-surface (e.g. 2m ) mixing ratio (kg/kg) 
+
+    ** order needs to be top down for vertical dimension **
+
+    output
+    ------
+    effbot_p: 3D array of effective layer bottom (mb)
+    efftop_p: 3D array of effective layer top (mb)
+    effbot_z: 3D array of effective layer bottom height (m)
+    efftop_z: 3D array of effective layer top height (m)
+    ''' 
+    #test to make sure vertical pressure is top down
+    plevtest = prs_mb[0,:,0,0]
+    sortedplev = numpy.sort(plevtest)
+    if numpy.array_equal(plevtest,sortedplev) == False:
+        prs_mb = prs_mb[:,::-1,:,:]
+        tmp = tmp[:,::-1,:,:]
+        mixr = mixr[:,::-1,:,:]
+        hgt = hgt[:,::-1,:,:]
+    prs_mb = numpy.swapaxes(prs_mb,0,1)
+    tmp = numpy.swapaxes(tmp,0,1)
+    mixr = numpy.swapaxes(mixr,0,1)
+    hgt = numpy.swapaxes(hgt,0,1)
+
+    effbot_p,efftop_p,effbot_z,efftop_z = cape_4D_plevs.effectivelayer3d(prs_mb,tmp,mixr,hgt,ter,psfc_mb,sfc_t,sfc_mixr,lookup_file)
+    return effbot_p,efftop_p,effbot_z,efftop_z

@@ -27,6 +27,730 @@ c                                  appropriately (requires sfc T/Q)
 c     2021-Jan-8  - K. Hoogewind - modified to output EL height and T
 c     2021-Jan-20 - K. Hoogewind - added sb/ml 3km cape, mucape 0 to
 c                                  -20C
+c     2026-Jul-30 - R. Fritzen - added DCAPE (I3DFLAG = 7), refactor
+c     2026-Nov-1  - R. Fritzen - Added Effective Layer Search 
+c
+c-------------------------------------------------------------------
+c  SUBROUTINE SELECTPARCEL(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,SFQVP,
+c     +                       I3DFLAG,I,J,MIY,MJX,MKZH,KPAR1,
+c     +                       KPAR2,QVPPARI,TMKPARI,PRSPARI,GHTPARI)
+c
+c INPUT:
+c---------
+c PRS(MKZH,MJX,MIY): Pressure levels (hPa)
+c TMK(MKZH,MJX,MIY): Temperature on levels (K)
+c QVP(MKZH,MJX,MIY): Mixing ratio (kg/kg)
+c GHT(MKZH,MJX,MIY): Geopotential height (m)
+c TER(MJX,MIY)        : Terrain height (m)
+c SFP(MJX,MIY)     : Surface pressure (hPa)
+c SFTMK(MJX,MIY)   : Near-surface temperature (e.g., 2m) (K)
+c SFQVP(MJX,MIY)   : Near-surface mixing ratio (e.g., 2m) (kg/kg)
+c           I3DFLAG: 0:MUcape,1:sfc cape,2:MLcape (raise from sfc)
+c                    3: MLCAPE (raise mid layer),4:0-3 km sbcape
+c                    5: 0-3 km MLCAPE, 6: MUCAPE 0 to -20C
+c                    7: Downdraft CAPE
+c     
+c
+c OUTPUT:
+c---------
+c
+c QVPPARI(MJX,MIY) : Mixing ratio of selected parcel (kg/kg)
+c TMKPARI(MJX,MIY) : Temperature of selected parcel (K)
+c PRSPARI(MJX,MIY) : Pressure of selected parcel (hPa)
+c GHTPARI(MJX,MIY) : G. Height of selected parcel (m)
+c
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+c NOTE: This routine does not handle missing values (they will be 
+c       passed in as if they were real values).
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+      SUBROUTINE SELECTPARCEL(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,SFQVP,
+     +     I3DFLAG,I,J,MIY,MJX,MKZH,KPAR1,KPAR2,QVPPARI,
+     +     TMKPARI,PRSPARI,GHTPARI)
+      IMPLICIT NONE
+      INTEGER MIY,MJX,MKZH,I3DFLAG,I,J,K,KLEV,KK
+      DOUBLE PRECISION PRS(MKZH,MIY,MJX)
+      DOUBLE PRECISION TMK(MKZH,MIY,MJX)
+      DOUBLE PRECISION QVP(MKZH,MIY,MJX)
+      DOUBLE PRECISION GHT(MKZH,MIY,MJX)
+      DOUBLE PRECISION TER(MIY,MJX)
+      DOUBLE PRECISION SFP(MIY,MJX)
+      DOUBLE PRECISION SFTMK(MIY,MJX)
+      DOUBLE PRECISION SFQVP(MIY,MJX)
+      INTEGER KPAR1,KPAR2 
+      DOUBLE PRECISION GHTPARI,QVPPARI,PRSPARI,TMKPARI
+ 
+      DOUBLE PRECISION Q,E,P,T1,ETH,ETHMAX,ETHMIN,TLCL
+      DOUBLE PRECISION CP,EPS,GAMMA,GAMMAMD,RGAS,RGASMD,TLCLC1,TLCLC2,
+     +                 TLCLC3,TLCLC4,CPMD  
+      DOUBLE PRECISION PAVG,TH,SFTH,TOTTHE,TOTQVP,TOTPRS
+      DOUBLE PRECISION THTECON1,THTECON2,THTECON3
+
+c Constants
+C hPa
+      EPS = 0.622D0
+C J/K/kg
+      RGAS = 287.04D0
+C  J/K/kg  Note: not using Bolton's value of 1005.7
+      CP = 1004.D0
+      GAMMA = RGAS/CP
+C  cp_moist=cp*(1.+cpmd*qvp)
+      CPMD = .887D0
+C  rgas_moist=rgas*(1.+rgasmd*qvp)
+      RGASMD = .608D0
+C  gamma_moist=gamma*(1.+gammamd*qvp)
+      GAMMAMD = RGASMD - CPMD
+      TLCLC1 = 2840.D0
+      TLCLC2 = 3.5D0
+      TLCLC3 = 4.805D0
+      TLCLC4 = 55.D0
+C  K
+      THTECON1 = 3376.D0
+      THTECON2 = 2.54D0
+      THTECON3 = .81D0
+
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ccc                  SURFACE CAPE                             ccc
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      IF ((I3DFLAG.EQ.1).OR.(I3DFLAG.EQ.4)) THEN
+c set parcel to near surface values(top down ordered Z dim)
+         KPAR1 = MKZH
+         KPAR2 = MKZH
+         QVPPARI = SFQVP(I,J)
+         TMKPARI = SFTMK(I,J)
+         PRSPARI = SFP(I,J)
+         GHTPARI = TER(I,J)
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ccc                  MOST UNSTABLE CAPE                       ccc
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      ELSE IF ((I3DFLAG.EQ.0).OR.(I3DFLAG.EQ.6)) THEN
+c        Find parcel with max theta-e in lowest 3 km AGL.
+         Q = MAX(SFQVP(I,J),1.D-15)
+         E = SFQVP(I,J)*SFP(I,J)/ (EPS+SFQVP(I,J))
+         TLCL = TLCLC1/ (LOG(SFTMK(I,J)**TLCLC2/E)-TLCLC3) +
+     +            TLCLC4
+c                set ETHMAX to surface theta-e
+         ETHMAX = SFTMK(I,J)* (1000.D0/SFP(I,J))**
+     +            (GAMMA* (1.D0+GAMMAMD*Q))*
+     +             EXP((THTECON1/TLCL-THTECON2)*Q*
+     +            (1.D0+THTECON3*Q))
+         KLEV = MKZH
+         DO K = MKZH,1,-1
+c                top down approach
+            IF (((GHT(K,I,J)-TER(I,J).LE.3000.D0)
+     +          .AND.(GHT(K,I,J)-TER(I,J).GE.0.D0))
+     +          .AND.((PRS(K,I,J)).LE.(SFP(I,J)))) THEN 
+               Q = MAX(QVP(K,I,J),1.D-15)
+               T1 = TMK(K,I,J)
+               P = PRS(K,I,J)
+               E = Q*P/ (EPS+Q)
+               TLCL = TLCLC1/ (LOG(T1**TLCLC2/E)-TLCLC3) + TLCLC4
+               ETH = T1* (1000.D0/P)**
+     +               (GAMMA* (1.D0+GAMMAMD*Q))*
+     +                EXP((THTECON1/TLCL-THTECON2)*Q*
+     +                (1.D0+THTECON3*Q))
+
+               IF (ETH.GT.ETHMAX) THEN
+                   KLEV = K
+                   ETHMAX = ETH
+               END IF
+            END IF
+
+         END DO
+         KPAR1 = KLEV
+         KPAR2 = KLEV
+c   34    CONTINUE
+c   35    CONTINUE
+         IF (KLEV.EQ.MKZH) THEN
+             QVPPARI = SFQVP(I,J)
+             TMKPARI = SFTMK(I,J)
+             PRSPARI = SFP(I,J)
+             GHTPARI = TER(I,J)
+         ELSE
+             QVPPARI = QVP(KPAR1,I,J) 
+             TMKPARI = TMK(KPAR1,I,J)
+             PRSPARI = PRS(KPAR1,I,J)
+             GHTPARI = GHT(KPAR1,I,J)
+         END IF
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ccc                100 mb MIXED-LAYER CAPE                    ccc
+ccc      Lift from surface with layer average properties      ccc
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+         ELSE IF (I3DFLAG.EQ.2) THEN
+c           Find avg parcel properties in lowest 100mb.
+            TOTTHE = 0.D0
+            TOTQVP = 0.D0
+            TOTPRS = 0.D0
+            PAVG = 0.D0
+            KK = 0
+            KLEV = 0
+
+            DO K = MKZH,1,-1
+c           top down approach
+               IF ((PRS(K,I,J).GE.((SFP(I,J)-100.D0)))) THEN
+                  P = PRS(K,I,J)
+                  TOTPRS = TOTPRS + P
+                  Q = MAX(QVP(K,I,J),1.D-15)
+                  TH = TMK(K,I,J)* (1000.D0/P)**
+     +                 (GAMMA* (1.D0+GAMMAMD*Q))
+                  KLEV = KLEV + K
+                  TOTQVP = TOTQVP + Q
+                  TOTTHE = TOTTHE + TH
+                  KK = KK + 1
+               END IF
+            END DO
+            SFTH = SFTMK(I,J)* (1000.D0/SFP(I,J))**
+     +             (GAMMA* (1.D0+GAMMAMD*SFQVP(I,J)))
+            KPAR1 = INT(KLEV/KK)
+            KPAR2 = INT(KLEV/KK)
+c            UPP computes MLCAPE as lifting from level of lyr avg
+            PAVG = (TOTPRS+SFP(I,J))/(KK+1)
+            PRSPARI = PAVG
+            GHTPARI = (GHT(KPAR1,I,J)+TER(I,J))/2
+c
+            QVPPARI = (TOTQVP+SFQVP(I,J))/(KK+1)
+            TMKPARI = ((TOTTHE+SFTH)/(KK+1))*
+     +                 (PAVG/1000.D0)** (GAMMA*
+     +                 (1.D0+GAMMAMD*QVPPARI))
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ccc                100 mb MIXED-LAYER CAPE                    ccc
+ccc      Lift from mid-layer with layer average properties    ccc
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+         ELSE IF ((I3DFLAG.EQ.3).OR.(I3DFLAG.EQ.5)) THEN
+c           Find avg parcel properties in lowest 100mb.
+            TOTTHE = 0.D0
+            TOTQVP = 0.D0
+            TOTPRS = 0.D0
+            PAVG = 0.D0
+            KK = 0
+            KLEV = 0
+
+            DO K = MKZH,1,-1
+c              top down approach
+               IF ((PRS(K,I,J).GE.((SFP(I,J)-100.D0)))) THEN
+                  P = PRS(K,I,J)
+                  TOTPRS = TOTPRS + P
+                  Q = MAX(QVP(K,I,J),1.D-15)
+                  TH = TMK(K,I,J)* (1000.D0/P)**
+     +                 (GAMMA* (1.D0+GAMMAMD*Q))
+                  KLEV = KLEV + K
+                  TOTQVP = TOTQVP + Q
+                  TOTTHE = TOTTHE + TH
+                  KK = KK + 1
+               END IF
+            END DO
+            SFTH = SFTMK(I,J)* (1000.D0/SFP(I,J))**
+     +             (GAMMA* (1.D0+GAMMAMD*SFQVP(I,J)))
+            KPAR1 = MKZH
+            KPAR2 = MKZH
+c           Changed PAVG to be surface pressure
+            PAVG = SFP(I,J)
+            PRSPARI = SFP(I,J)
+            GHTPARI = TER(I,J)
+c
+            QVPPARI = (TOTQVP+SFQVP(I,J))/(KK+1)
+            TMKPARI = ((TOTTHE+SFTH)/(KK+1))*
+     +                 (PAVG/1000.D0)** (GAMMA*
+     +                 (1.D0+GAMMAMD*QVPPARI))
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+ccc                         Downdraft CAPE                    ccc
+ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+         ELSE IF (I3DFLAG.EQ.7) THEN
+c           Find the minimum theta-e between 500 - 700
+            ETHMIN = 1.D9
+            KLEV = 1
+            DO K = 1,MKZH
+               P = PRS(K,I,J)
+               IF ((P.GE.500.D0).AND.(P.LE.700.D0)) THEN
+                  Q = MAX(QVP(K,I,J),1.D-15)
+                  T1 = TMK(K,I,J)
+                  E = Q*P/(EPS+Q)
+                  
+                  TLCL = TLCLC1 /
+     +                   (LOG(T1**TLCLC2/E)-TLCLC3)
+     +                   + TLCLC4
+                  ETH = T1*(1000.D0/P)**
+     +                  (GAMMA*(1.D0+GAMMAMD*Q))*
+     +                  EXP((THTECON1/TLCL-THTECON2)
+     +                  *Q*(1.D0+THTECON3*Q))
+                  IF (ETH.LT.ETHMIN) THEN
+                     ETHMIN = ETH
+                     KLEV = K
+                  END IF
+               END IF
+            END DO  
+            KPAR1 = KLEV
+            KPAR2 = KLEV
+            
+            QVPPARI = QVP(KLEV,I,J)
+            TMKPARI = TMK(KLEV,I,J)
+            PRSPARI = PRS(KLEV,I,J)
+            GHTPARI = GHT(KLEV,I,J)
+                  
+         END IF
+c
+      RETURN
+      END
+c    
+
+c-------------------------------------------------------------------
+c     SUBROUTINE PARCELCAPE(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,I3DFLAG,
+c    +     I,J,MIY,MJX,MKZH,KPAR1,KPAR2,QVPPARI,TMKPARI,PRSPARI,
+c    +     GHTPARI,PSADITHTE,PSADIPRS,PSADITMK,CAPEOUT,CINOUT,LCLOUT,
+c    +     LFCOUT,ELOUT,PGHTOUT,LCLTOUT,ELTOUT,KLCLOUT,KLFCOUT,KELOUT)
+c
+c INPUT:
+c---------
+c PRS(MKZH,MJX,MIY): Pressure levels (hPa)
+c TMK(MKZH,MJX,MIY): Temperature on levels (K)
+c QVP(MKZH,MJX,MIY): Mixing ratio (kg/kg)
+c GHT(MKZH,MJX,MIY): Geopotential height (m)
+c TER(MJX,MIY)        : Terrain height (m)
+c SFP(MJX,MIY)     : Surface pressure (hPa)
+c SFTMK(MJX,MIY)   : Near-surface temperature (e.g., 2m) (K)
+c SFQVP(MJX,MIY)   : Near-surface mixing ratio (e.g., 2m) (kg/kg)
+c           I3DFLAG: 0:MUcape,1:sfc cape,2:MLcape (raise from sfc)
+c                    3: MLCAPE (raise mid layer),4:0-3 km sbcape
+c                    5: 0-3 km MLCAPE, 6: MUCAPE 0 to -20C
+c                    7: Downdraft CAPE
+c QVPPARI(MJX,MIY) : Mixing ratio of selected parcel (kg/kg)
+c TMKPARI(MJX,MIY) : Temperature of selected parcel (K)
+c PRSPARI(MJX,MIY) : Pressure of selected parcel (hPa)
+c GHTPARI(MJX,MIY) : G. Height of selected parcel (m)     
+c
+c OUTPUT:
+c---------
+c CAPEOUT(MJX,MIY) : Conv Avail Pot Energy (J/kg)
+c CINOUT(MJX,MIY)  : Conv Inhibition (J/kg)
+c LCLOUT(MJX,MIY)  : Lift Cond Level (m)
+c LFCOUT(MJX,MIY)  : Level of Free Conv. (m)
+c ELOUT(MJX,MIY)   : Equil. Level (m)
+c PGHTOUT(MJX,MIY) : Height of the parcel (m)
+c LCLTOUT(MJX,MIY) : Temperature at LCL (K)
+c ELTOUT(MJX,MIY)  : Temperature at EL (K)
+c KLCLOUT(MJX,MIY) : Vertical index of LCL (int)
+c KLFCOUT(MJX,MIY) : Vertical index of LFC (int)
+c KELOUT(MJX,MIY)  : Vertical index of EL (int)
+
+c
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+c NOTE: This routine does not handle missing values (they will be 
+c       passed in as if they were real values).
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+      SUBROUTINE PARCELCAPE(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,I3DFLAG,
+     +     I,J,MIY,MJX,MKZH,KPAR1,KPAR2,QVPPARI,TMKPARI,PRSPARI,
+     +     GHTPARI,PSADITHTE,PSADIPRS,PSADITMK,CAPEOUT,CINOUT,LCLOUT,
+     +     LFCOUT,ELOUT,PGHTOUT,LCLTOUT,ELTOUT,KLCLOUT,KLFCOUT,KELOUT)
+
+      IMPLICIT NONE
+      INTEGER MIY,MJX,MKZH,I3DFLAG,I,J,K
+      INTEGER KPAR1,KPAR2,KK,ILCL,KLCL,KLFC,KEL
+      INTEGER KMAX,KSTART,KEND,KSTEP,KPAR
+      DOUBLE PRECISION PRS(MKZH,MIY,MJX)
+      DOUBLE PRECISION TMK(MKZH,MIY,MJX)
+      DOUBLE PRECISION QVP(MKZH,MIY,MJX)
+      DOUBLE PRECISION GHT(MKZH,MIY,MJX)
+      DOUBLE PRECISION TER(MIY,MJX)
+      DOUBLE PRECISION SFP(MIY,MJX)
+      DOUBLE PRECISION SFTMK(MIY,MJX)
+      DOUBLE PRECISION PSADITHTE(150),PSADIPRS(150),PSADITMK(150,150)
+      DOUBLE PRECISION QVPPARI
+      DOUBLE PRECISION TMKPARI
+      DOUBLE PRECISION PRSPARI
+      DOUBLE PRECISION GHTPARI
+      DOUBLE PRECISION CAPEOUT,CINOUT,LCLOUT,LFCOUT,ELOUT
+      DOUBLE PRECISION PGHTOUT,LCLTOUT,ELTOUT
+      INTEGER KLCLOUT,KLFCOUT,KELOUT
+
+      DOUBLE PRECISION CP,EPS,GAMMA,GAMMAMD
+      DOUBLE PRECISION RGAS,RGASMD
+      DOUBLE PRECISION TLCLC1,TLCLC2,TLCLC3,TLCLC4
+      DOUBLE PRECISION CPMD,THTECON1,THTECON2,THTECON3
+      DOUBLE PRECISION CELKEL,EZERO,ESLCON1,ESLCON2
+      DOUBLE PRECISION GRAV,XLV,ES,QS
+
+      DOUBLE PRECISION E,TLCL,ZLCL
+      DOUBLE PRECISION VIRTUAL,WETBULB
+      DOUBLE PRECISION CPM,ETHPARI,GAMMAM
+      DOUBLE PRECISION FACDEN,FAC1,FAC2,QVPLIFT,TMKLIFT,TVENV,TVLIFT,
+     +                 GHTLIFT
+      DOUBLE PRECISION ESLIFT,TMKENV,QVPENV,TONPSADIABAT
+      DOUBLE PRECISION BENAMIN,BENAMIN1,DZ,CMSG
+
+      DOUBLE PRECISION BUOY(150),ZREL(150),BENACCUM(150),PTMP(150),
+     +                 BENACCUM2(150),PAREA(150),NAREA(150)
+
+c Constants
+      CELKEL = 273.15D0
+      GRAV = 9.81D0
+C hPa
+      EZERO = 6.112D0
+      ESLCON1 = 17.67D0
+      ESLCON2 = 29.65D0
+      EPS = 0.622D0
+C J/kg
+      XLV = 2.5D6
+C J/K/kg
+      RGAS = 287.04D0
+C  J/K/kg  Note: not using Bolton's value of 1005.7
+      CP = 1004.D0
+      GAMMA = RGAS/CP
+C  cp_moist=cp*(1.+cpmd*qvp)
+      CPMD = .887D0
+C  rgas_moist=rgas*(1.+rgasmd*qvp)
+      RGASMD = .608D0
+C  gamma_moist=gamma*(1.+gammamd*qvp)
+      GAMMAMD = RGASMD - CPMD
+      TLCLC1 = 2840.D0
+      TLCLC2 = 3.5D0
+      TLCLC3 = 4.805D0
+      TLCLC4 = 55.D0
+C  K
+      THTECON1 = 3376.D0
+      THTECON2 = 2.54D0
+      THTECON3 = .81D0
+
+      PGHTOUT = GHTPARI - TER(I,J)
+
+      CAPEOUT = 0.D0
+      CINOUT  = 0.D0
+      
+      LCLOUT  = -9999.D0
+      LFCOUT  = -9999.D0
+      ELOUT   = -9999.D0
+      
+      LCLTOUT = -9999.D0
+      ELTOUT  = -9999.D0
+      
+      KLCLOUT = -9999
+      KLFCOUT = -9999
+      KELOUT  = -9999
+      DO KPAR = KPAR1,KPAR2
+c
+c   Calculate temperature and moisture properties of parcel
+c     (Note, qvppari and tmkpari already calculated for each case.)
+c
+         GAMMAM = GAMMA* (1.D0+GAMMAMD*QVPPARI)
+         CPM = CP* (1.D0+CPMD*QVPPARI)
+         E = MAX(1.D-20,QVPPARI*PRSPARI/ (EPS+QVPPARI))
+         TLCL = TLCLC1/ (LOG(TMKPARI**TLCLC2/E)-TLCLC3) +
+     +          TLCLC4
+         ETHPARI = TMKPARI* (1000.D0/PRSPARI)**
+     +             (GAMMA* (1.D0+GAMMAMD*QVPPARI))*
+     +             EXP((THTECON1/TLCL-THTECON2)*QVPPARI*
+     +             (1.D0+THTECON3*QVPPARI))
+         ZLCL = GHTPARI + (TMKPARI-TLCL)/ (GRAV/CPM)
+c
+c   Calculate buoyancy and relative height of lifted parcel at
+c   all levels, and store in bottom up arrays.  Add a level at the LCL,
+c   and at all points where buoyancy is zero.
+c
+C  for arrays that go bottom to top
+         KK = 0
+         ILCL = 0
+c
+c      initial parcel already saturated or supersaturated.
+c		 
+         IF (GHTPARI.GE.ZLCL) THEN
+            ILCL = 2
+            KLCL = 1
+         END IF
+         IF (I3DFLAG.EQ.7) THEN
+            KSTART = KPAR
+            KEND   = MKZH
+            KSTEP  = 1
+            ILCL = 2
+            KLCL = 1
+            ZLCL = GHTPARI                  
+         ELSE
+            KSTART = KPAR
+            KEND   = 1
+            KSTEP  = -1
+         END IF
+         DO K = KSTART,KEND,KSTEP
+            IF ((I3DFLAG.EQ.7 .AND.
+     +          GHT(K,I,J).GE.TER(I,J))
+     +          .OR.
+     +          (I3DFLAG.NE.7 .AND.
+     +          PRS(K,I,J).LE.SFP(I,J))) THEN
+C  for arrays that go bottom to top
+   33          KK = KK + 1
+C  DCAPE Calculation
+               IF (I3DFLAG.EQ.7) THEN
+                  IF (K.EQ.KPAR) THEN
+                     TMKLIFT = WETBULB(TMKPARI,PRS(KPAR,I,J),
+     +                                 QVPPARI)
+                     QVPLIFT = QVPPARI
+                  ELSE
+                     DZ = ABS(GHT(K-1,I,J)-GHT(K,I,J))
+c Saturation vapor pressure using Bolton's Approximation
+                     ES = 6.112D0*EXP(17.67D0*
+     +                    (TMKLIFT-273.15D0)/
+     +                    (TMKLIFT-29.65D0))
+c Saturation mixing ratio
+                     QS = EPS*ES/(PRS(K,I,J)-ES)
+c Moist adiabatic lapse rate
+                     GAMMAM = GRAV*
+     +                      (1.D0+(XLV*QS)/
+     +                      (RGAS*TMKLIFT))/(CP+
+     +                      (XLV*XLV*QS*EPS)/
+     +                      (RGAS*TMKLIFT*
+     +                       TMKLIFT))
+c There is a slight dampening factor here to account for agressive
+c  parcel warming during ascent. This more closely matches iterative
+c  methods instead of exact Euler-based integration
+                     TMKLIFT = TMKLIFT+0.85D0*GAMMAM*DZ
+                     QVPLIFT = MIN(QVPPARI,QS)
+                  END IF
+                  TMKENV = TMK(K,I,J)
+                  TVENV = VIRTUAL(TMKENV,QVP(K,I,J))
+                  TVLIFT = VIRTUAL(TMKLIFT,QVPLIFT)
+                  GHTLIFT = GHT(K,I,J)
+               ELSE
+C  model level is below LCL					  
+                  IF (GHT(K,I,J).LT.ZLCL) THEN
+                     QVPLIFT = QVPPARI
+                     TMKLIFT = TMKPARI - GRAV/CPM*
+     +                       (GHT(K,I,J)-GHTPARI)
+                     TMKENV = TMK(K,I,J)
+                     TVENV = VIRTUAL(TMK(K,I,J),QVP(K,I,J))
+                     TVLIFT = VIRTUAL(TMKLIFT,QVPLIFT)
+                     GHTLIFT = GHT(K,I,J)
+                  ELSE IF (GHT(K,I,J).GE.ZLCL .AND.
+     +                     ILCL.EQ.0) THEN
+c
+c     This model level and previous model level straddle the LCL,
+c     so first create a new level in the bottom-up array, at the LCL.
+c
+                     TMKLIFT = TLCL
+                     QVPLIFT = QVPPARI
+                     FACDEN = GHT(K,I,J) - GHT(K+1,I,J)
+                     FAC1 = (ZLCL-GHT(K+1,I,J))/FACDEN
+                     FAC2 = (GHT(K,I,J)-ZLCL)/FACDEN
+                     TMKENV = TMK(K+1,I,J)*FAC2+
+     +                        TMK(K,I,J)*FAC1
+                     QVPENV = QVP(K+1,I,J)*FAC2+
+     +                        QVP(K,I,J)*FAC1
+                     TVENV = VIRTUAL(TMKENV,QVPENV)
+                     TVLIFT = VIRTUAL(TMKLIFT,QVPLIFT)
+                     GHTLIFT = ZLCL
+                     ILCL = 1
+                  ELSE
+                     TMKLIFT = TONPSADIABAT(ETHPARI,
+     +                         PRS(K,I,J), PSADITHTE,
+     +                         PSADIPRS, PSADITMK, GAMMA)
+                     ESLIFT = EZERO*EXP(ESLCON1* 
+     +                        (TMKLIFT-CELKEL)/
+     +                        (TMKLIFT-ESLCON2))
+                     QVPLIFT = EPS*ESLIFT/ 
+     +                        (PRS(K,I,J)-ESLIFT)
+                     TMKENV = TMK(K,I,J)
+                     TVENV = VIRTUAL(TMK(K,I,J),
+     +                       QVP(K,I,J))
+                     TVLIFT = VIRTUAL(TMKLIFT,QVPLIFT)
+                     GHTLIFT = GHT(K,I,J)
+                  END IF
+               END IF
+C  buoyancy
+               BUOY(KK) = GRAV*(TVLIFT-TVENV)/TVENV 
+               ZREL(KK) = GHTLIFT - GHTPARI
+               PTMP(KK) = TMKENV
+               IF ((I3DFLAG.NE.7).AND.(KK.GT.1).AND.
+     +             (BUOY(KK)*BUOY(KK-1).LT.0.0D0)) THEN
+c
+c   Parcel ascent curve crosses sounding curve, so create a new level
+c   in the bottom-up array at the crossing.
+c
+                  KK = KK + 1
+                  BUOY(KK) = BUOY(KK-1)
+                  ZREL(KK) = ZREL(KK-1)
+                  BUOY(KK-1) = 0.D0
+                  ZREL(KK-1) = ZREL(KK-2) +
+     +                         BUOY(KK-2)/ (BUOY(KK-2)-
+     +                         BUOY(KK))* (ZREL(KK)-ZREL(KK-2))
+               END IF
+               IF (ILCL.EQ.1) THEN
+                  KLCL = KK
+                  ILCL = 2
+                  GO TO 33
+               END IF
+            END IF
+         END DO
+         KMAX = KK
+c
+c   If no LCL was found, set klcl to kmax.  It is probably not really
+c   at kmax, but this will make the rest of the routine behave
+c   properly.
+c
+         IF (ILCL.EQ.0) KLCL=KMAX
+c
+c   Get the accumulated buoyant energy from the parcel's starting
+c   point, at all levels up to the top level.
+c
+            BENACCUM(1) = 0.0D0
+            BENACCUM2(1) = 0.0D0
+            PAREA(1) = 0.0D0
+            NAREA(1) = 0.0D0
+            BENAMIN = 0.0D0
+            BENAMIN1 = 0.0D0
+            DO K = 2,KMAX
+                IF (I3DFLAG.EQ.7) THEN
+                   DZ = ZREL(K-1)-ZREL(K)
+
+                   IF ((BUOY(K).LT.0.D0).OR.
+     +                 (BUOY(K-1).LT.0.D0)) THEN
+
+                       CAPEOUT=CAPEOUT
+     +                    -0.5D0*DZ*
+     +                    (MIN(BUOY(K-1),0.D0)
+     +                    +MIN(BUOY(K),0.D0))
+
+                   END IF 
+                ELSE IF (I3DFLAG.EQ.1) THEN
+                    DZ = ABS(ZREL(K)-ZREL(K-1))
+                    BENACCUM(K) = BENACCUM(K-1) +
+     +                    .5D0*DZ* (BUOY(K-1)+BUOY(K))
+                ELSE IF ((I3DFLAG.EQ.4).OR.(I3DFLAG.EQ.5)) THEN
+                    IF ((ZREL(K)-TER(I,J)).LE.3000.D0) THEN
+                       DZ = ABS(ZREL(K)-ZREL(K-1))
+                       BENACCUM(K) = BENACCUM(K-1) +
+     +                   .5D0*DZ* (BUOY(K-1)+BUOY(K)) 
+                    ELSE
+                       BENACCUM(K) = BENACCUM(K-1)
+                    END IF
+                ELSE IF (I3DFLAG.EQ.6) THEN
+                    IF (((PTMP(K)).GE.253.15D0).AND.
+     &                   ((PTMP(K)).LE.273.15D0)) THEN
+                         DZ = ABS(ZREL(K)-ZREL(K-1))
+                         BENACCUM(K) = BENACCUM(K-1) +
+     +                     .5D0*DZ* (BUOY(K-1)+BUOY(K))
+                    ELSE
+                       BENACCUM(K) = BENACCUM(K-1)
+                    END IF
+                ELSE
+                    DZ = ABS(ZREL(K)-ZREL(K-1))
+                    BENACCUM(K) = BENACCUM(K-1) +
+     +                   .5D0*DZ* (BUOY(K-1)+BUOY(K))
+                END IF
+                BENAMIN = MIN(BENAMIN,BENACCUM(K))
+                IF (BUOY(K).LE.0.0D0) THEN
+                    BENACCUM2(K) = BENAMIN
+                    DZ = ZREL(K) - ZREL(K-1)
+                    NAREA(K)=NAREA(K-1)-ABS(BENACCUM(K)
+     +                      - BENACCUM(K-1))
+                    PAREA(K) = PAREA(K-1)
+                ELSE IF (BUOY(K).GT.0.0D0) THEN
+                    PAREA(K)=PAREA(K-1)+BENACCUM(K)-BENACCUM(K-1)
+                    NAREA(K) = NAREA(K-1)
+                END IF
+             END DO
+c
+c     Determine equilibrium level (EL), which we define as the highest
+c     level of non-negative buoyancy above the LCL. Note, this may be
+c     the top level if the parcel is still buoyant there.
+c
+             IF (I3DFLAG.EQ.7) GO TO 102
+                DO K = KMAX,KLCL,-1
+                   IF (BUOY(K).GE.0.D0) THEN
+C  k of equilibrium level
+                      KEL = K
+                      GO TO 50
+                   END IF
+                END DO
+c
+c   If we got through that loop, then there is no non-negative
+c   buoyancy above the LCL in the sounding.  In these situations,
+c   both CAPE and CIN will be set to -0.1 J/kg. (See below about
+c   missing values in V6.1.0). Also, where CAPE is
+c   non-zero, CAPE and CIN will be set to a minimum of +0.1 J/kg, so
+c   that the zero contour in either the CIN or CAPE fields will
+c   circumscribe regions of non-zero CAPE.
+c
+c   In V6.1.0 of NCL, we added a _FillValue attribute to the return
+c   value of this function. At that time we decided to change -0.1 
+c   to a more appropriate missing value, which is passed into this 
+c   routine as CMSG.
+c
+c               CAPEOUT = -0.1D0
+c               CINOUT = -0.1D0
+c   set missing values to zero instead of -0.1
+                CMSG = 0.0D0
+                CAPEOUT = CMSG
+                CINOUT  = CMSG
+                KLFC = KMAX
+c
+                GO TO 102
+c
+   50           CONTINUE
+c
+c   If there is an equilibrium level, then CAPE is positive.  We'll
+c   define the level of free convection (LFC) as the point below the
+c   EL, but at or above the LCL, where accumulated buoyant energy is a
+c   minimum.  The net positive area (accumulated buoyant energy) from
+c   the LFC up to the EL will be defined as the CAPE, and the net
+c   negative area (negative of accumulated buoyant energy) from the
+c   parcel starting point to the LFC will be defined as the convective
+c   inhibition (CIN).
+c
+c   First get the LFC according to the above definition.
+c
+                BENAMIN = 9D9
+                KLFC = KMAX
+                DO K = KLCL,KEL 
+                   IF (BENACCUM(K).LE.BENAMIN) THEN
+                      BENAMIN = BENACCUM(K)
+                      KLFC = K
+                   END IF
+                END DO
+
+c
+c   Now we can assign values to cape and cin
+c
+                CAPEOUT = MAX(PAREA(KEL),0.0D0)
+                CINOUT = MAX(ABS(NAREA(KEL)),0.0D0)
+                IF (CAPEOUT.EQ.0.0D0) CINOUT = 0.0D0
+c
+c   In V6.1.0 of NCL, we added a _FillValue attribute to the return
+c   value of this function. At that time we decided to change -0.1 
+c   to a more appropriate missing value, which is passed into this 
+c   routine as CMSG.
+c
+  102           CONTINUE
+c
+      END DO
+c
+C  meters AGL
+      LCLOUT = (ZREL(KLCL)+(GHTPARI))-TER(I,J)
+C  meters AGL
+      IF (I3DFLAG.EQ.7) THEN
+         CINOUT = 0.D0
+         LCLOUT = 0.D0
+         LFCOUT = 0.D0
+         ELOUT  = 0.D0             
+      ELSE
+          IF (CAPEOUT.GT.0.D0) THEN
+
+             LFCOUT = (ZREL(KLFC)+(GHTPARI)) - TER(I,J)
+             ELOUT = (ZREL(KEL)+(GHTPARI)) - TER(I,J)
+             LCLTOUT = TLCL-273.15D0
+             ELTOUT = PTMP(KEL)-273.15D0
+          ELSE
+             LFCOUT = -9999.D0
+             ELOUT = 0.D0
+             LCLTOUT = TLCL-273.15D0
+             ELTOUT = SFTMK(I,J)-273.15D0 
+          END IF
+      END IF
+
+      IF (LCLOUT.LT.0.D0) LCLOUT = 0.D0
+      IF (LFCOUT.LT.0.D0) LFCOUT = 0.D0
+      IF (ELOUT.LT.0.D0) ELOUT = 0.D0
+c
+      RETURN
+      END
+c   
+
 c-------------------------------------------------------------------
 c  SUBROUTINE DCAPECALC3D(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,SFQVP,I3DFLAG,
 c     +                       TER_FOLLOW,PSAFILE,CAPE,CIN,MIY,MJX,MKZH)
@@ -44,6 +768,7 @@ c    SFQVP(MJX,MIY): Near-surface mixing ratio (e.g., 2m) (kg/kg)
 c           I3DFLAG: 0:MUcape,1:sfc cape,2:MLcape (raise from sfc)
 c                    3: MLCAPE (raise mid layer),4:0-3 km sbcape
 c                    5: 0-3 km MLCAPE, 6: MUCAPE 0 to -20C
+c                    7: Downdraft CAPE
 c        TER_FOLLOW: 0: pressure level data, 1: terrain following data
 c     
 c
@@ -90,77 +815,15 @@ c
       CHARACTER*(*) PSAFILE
 C NCLEND
 c Local variables
-      INTEGER I,J,K,ILCL,IUP,KEL,KK,KLCL,KLEV,KLFC,KMAX,KPAR,KPAR1,KPAR2
-      DOUBLE PRECISION DAVG,ETHMAX,Q,T,P,E,ETH,ETHSFC,TLCL,ZLCL
-      DOUBLE PRECISION CP,EPS,GAMMA,GAMMAMD,RGAS,RGASMD,TLCLC1,TLCLC2,
-     +                 TLCLC3,TLCLC4
-      DOUBLE PRECISION CPMD,THTECON1,THTECON2,THTECON3
-      DOUBLE PRECISION CELKEL,EZERO,ESLCON1,ESLCON2,GRAV
-      DOUBLE PRECISION PAVG,VIRTUAL,P1,P2,PP1,PP2,TH,SFTH,TOTTHE,TOTQVP,
-     +                 TOTPRS
-      DOUBLE PRECISION CPM,DELTAP,ETHPARI,GAMMAM,GHTPARI,QVPPARI,
-     +                 PRSPARI,TMKPARI
-      DOUBLE PRECISION FACDEN,FAC1,FAC2,QVPLIFT,TMKLIFT,TVENV,TVLIFT,
-     +                 GHTLIFT
-      DOUBLE PRECISION ESLIFT,TMKENV,QVPENV,TONPSADIABAT
-      DOUBLE PRECISION BENAMIN,BENAMIN1,DZ,PUP,PDN
-      DOUBLE PRECISION BUOY(150),ZREL(150),BENACCUM(150),PTMP(150),
-     +                 PRSF(MKZH,MIY,MJX),BENACCUM2(150),
-     +                 PAREA(150),NAREA(150)
+      INTEGER I,J
+      INTEGER KPAR1,KPAR2
+      DOUBLE PRECISION CAPEOUT,CINOUT,LCLOUT,LFCOUT,ELOUT
+      DOUBLE PRECISION PGHTOUT,LCLTOUT,ELTOUT
+      INTEGER KLCLOUT,KLFCOUT,KELOUT
+      DOUBLE PRECISION QVPPARI,TMKPARI,PRSPARI,GHTPARI
+
       DOUBLE PRECISION PSADITHTE(150),PSADIPRS(150),PSADITMK(150,150)
-c
-C The comments were taken from a Mark Stoelinga email, 23 Apr 2007,
-C in response to a user getting the "Outside of lookup table bounds"
-C error message. 
-C
-C TMKPARI  - Initial temperature of parcel, K
-C    Values of 300 okay. (Not sure how much from this you can stray.)
-C
-C PRSPARI - Initial pressure of parcel, hPa
-C    Values of 980 okay. (Not sure how much from this you can stray.)
-C
-C THTECON1, THTECON2, THTECON3
-C     These are all constants, the first in K and the other two have
-C     no units.  Values of 3376, 2.54, and 0.81 were stated as being
-C     okay.
-C
-C TLCL - The temperature at the parcel's lifted condensation level, K
-C        should be a reasonable atmospheric temperature around 250-300 K
-C        (398 is "way too high")
-C
-C QVPPARI - The initial water vapor mixing ratio of the parcel,
-C           kg/kg (should range from 0.000 to 0.025)
-C
-
-c Constants
-      IUP = 6
-      CELKEL = 273.15D0
-      GRAV = 9.81D0
-C hPa
-      EZERO = 6.112D0
-      ESLCON1 = 17.67D0
-      ESLCON2 = 29.65D0
-      EPS = 0.622D0
-C J/K/kg
-      RGAS = 287.04D0
-C  J/K/kg  Note: not using Bolton's value of 1005.7
-      CP = 1004.D0
-      GAMMA = RGAS/CP
-C  cp_moist=cp*(1.+cpmd*qvp)
-      CPMD = .887D0
-C  rgas_moist=rgas*(1.+rgasmd*qvp)
-      RGASMD = .608D0
-C  gamma_moist=gamma*(1.+gammamd*qvp)
-      GAMMAMD = RGASMD - CPMD
-      TLCLC1 = 2840.D0
-      TLCLC2 = 3.5D0
-      TLCLC3 = 4.805D0
-      TLCLC4 = 55.D0
-C  K
-      THTECON1 = 3376.D0
-      THTECON2 = 2.54D0
-      THTECON3 = .81D0
-
+      DOUBLE PRECISION PRSF(MKZH,MIY,MJX)
 c
 c  Calculated the pressure at full sigma levels (a set of pressure
 c  levels that bound the layers represented by the vertical grid points)
@@ -174,425 +837,193 @@ c
       DO J = 1,MJX
          DO I = 1,MIY
 c initialize cape/cin values
-              CAPE(I,J) = 0.D0
-              CIN(I,J) = 0.D0
-              PGHT(I,J) = 0.D0
-c             sfc-based CAPE
-              IF ((I3DFLAG.EQ.1).OR.(I3DFLAG.EQ.4)) THEN
-c set parcel to near surface values(top down ordered Z dim)
-                  KPAR1 = MKZH
-                  KPAR2 = MKZH
-                  QVPPARI = SFQVP(I,J)
-                  TMKPARI = SFTMK(I,J)
-                  PRSPARI = SFP(I,J)
-c                  TMKPARI = SFTMK(I,J)*
-c     +                      (PRSPARI/1000.D0)** (GAMMA*
-c     +                      (1.D0+GAMMAMD*QVPPARI))
+           CAPE(I,J) = 0.D0
+           CIN(I,J) = 0.D0
+           PGHT(I,J) = 0.D0
 
-                  GHTPARI = TER(I,J)
-c             Most-unstable CAPE in lowest 3 km
-              ELSE IF ((I3DFLAG.EQ.0).OR.(I3DFLAG.EQ.6)) THEN
-c      Find parcel with max theta-e in lowest 3 km AGL.
-                 Q = MAX(SFQVP(I,J),1.D-15)
-                 E = SFQVP(I,J)*SFP(I,J)/ (EPS+SFQVP(I,J))
-                 TLCL = TLCLC1/ (LOG(SFTMK(I,J)**TLCLC2/E)-TLCLC3) +
-     +                    TLCLC4
-c                set ETHMAX to surface theta-e
-                 ETHMAX = SFTMK(I,J)* (1000.D0/SFP(I,J))**
-     +                      (GAMMA* (1.D0+GAMMAMD*Q))*
-     +                      EXP((THTECON1/TLCL-THTECON2)*Q*
-     +                      (1.D0+THTECON3*Q))
-                 KLEV = MKZH
-                 DO K = MKZH,1,-1
-c                top down approach
-                   IF (((GHT(K,I,J)-TER(I,J).LE.3000.D0)
-     +                .AND.(GHT(K,I,J)-TER(I,J).GE.0.D0))
-     +                .AND.((PRS(K,I,J)).LE.(SFP(I,J)))) THEN 
-                          Q = MAX(QVP(K,I,J),1.D-15)
-                          T = TMK(K,I,J)
-                          P = PRS(K,I,J)
-                          E = Q*P/ (EPS+Q)
-                          TLCL = TLCLC1/ (LOG(T**TLCLC2/E)-TLCLC3) +
-     +                           TLCLC4
-                          ETH = T* (1000.D0/P)**
-     +                          (GAMMA* (1.D0+GAMMAMD*Q))*
-     +                          EXP((THTECON1/TLCL-THTECON2)*Q*
-     +                          (1.D0+THTECON3*Q))
-
-                          IF (ETH.GT.ETHMAX) THEN
-                              KLEV = K
-                              ETHMAX = ETH
-                          END IF
-                    END IF
-
-                  END DO
-                  KPAR1 = KLEV
-                  KPAR2 = KLEV
-   34                 CONTINUE
-   35             CONTINUE
-                  IF (KLEV.EQ.MKZH) THEN
-                      QVPPARI = SFQVP(I,J)
-                      TMKPARI = SFTMK(I,J)
-                      PRSPARI = SFP(I,J)
-                      GHTPARI = TER(I,J)
-                  ELSE
-                      QVPPARI = QVP(KPAR1,I,J) 
-                      TMKPARI = TMK(KPAR1,I,J)
-                      PRSPARI = PRS(KPAR1,I,J)
-                      GHTPARI = GHT(KPAR1,I,J)
-                  END IF
-c
-              ELSE IF (I3DFLAG.EQ.2) THEN
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-ccc                100 mb MIXED-LAYER CAPE                    ccc
-ccc      Lift from mid-layer with layer average properties    ccc
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-c                Find avg parcel properties in lowest 100mb.
-                 TOTTHE = 0.D0
-                 TOTQVP = 0.D0
-                 TOTPRS = 0.D0
-                 PAVG = 0.D0
-                 KK = 0
-                 KLEV = 0
-
-                 DO K = MKZH,1,-1
-c                top down approach
-                      IF ((PRS(K,I,J).GE.((SFP(I,J)-100.D0)))) THEN
-                          P = PRS(K,I,J)
-                          TOTPRS = TOTPRS + P
-                          Q = MAX(QVP(K,I,J),1.D-15)
-                          TH = TMK(K,I,J)* (1000.D0/P)**
-     +                         (GAMMA* (1.D0+GAMMAMD*Q))
-                          KLEV = KLEV + K
-                          TOTQVP = TOTQVP + Q
-                          TOTTHE = TOTTHE + TH
-                          KK = KK + 1
-                      END IF
-                  END DO
-                  SFTH = SFTMK(I,J)* (1000.D0/SFP(I,J))**
-     +                         (GAMMA* (1.D0+GAMMAMD*SFQVP(I,J)))
-                  KPAR1 = INT(KLEV/KK)
-                  KPAR2 = INT(KLEV/KK)
-c                  UPP computes MLCAPE as lifting from level of lyr avg
-                  PAVG = (TOTPRS+SFP(I,J))/(KK+1)
-                  PRSPARI = PAVG
-                  GHTPARI = (GHT(KPAR1,I,J)+TER(I,J))/2
-c
-                  QVPPARI = (TOTQVP+SFQVP(I,J))/(KK+1)
-                  TMKPARI = ((TOTTHE+SFTH)/(KK+1))*
-     +                      (PAVG/1000.D0)** (GAMMA*
-     +                      (1.D0+GAMMAMD*QVPPARI))
+           CALL SELECTPARCEL(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,SFQVP,
+     +                          I3DFLAG,I,J,MIY,MJX,MKZH,KPAR1,
+     +                          KPAR2,QVPPARI,TMKPARI,PRSPARI,GHTPARI)
 
 
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-              ELSE IF ((I3DFLAG.EQ.3).OR.(I3DFLAG.EQ.5)) THEN
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-ccc                100 mb MIXED-LAYER CAPE                    ccc
-ccc      Lift from surface with layer average properties      ccc
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-c                Find avg parcel properties in lowest 100mb.
-                 TOTTHE = 0.D0
-                 TOTQVP = 0.D0
-                 TOTPRS = 0.D0
-                 PAVG = 0.D0
-                 KK = 0
-                 KLEV = 0
+           CALL PARCELCAPE(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,I3DFLAG,
+     +     I,J,MIY,MJX,MKZH,KPAR1,KPAR2,QVPPARI,TMKPARI,PRSPARI,
+     +     GHTPARI,PSADITHTE,PSADIPRS,PSADITMK,CAPEOUT,CINOUT,LCLOUT,
+     +     LFCOUT,ELOUT,PGHTOUT,LCLTOUT,ELTOUT,KLCLOUT,KLFCOUT,KELOUT)
 
-                 DO K = MKZH,1,-1
-c                top down approach
-                      IF ((PRS(K,I,J).GE.((SFP(I,J)-100.D0)))) THEN
-                          P = PRS(K,I,J)
-                          TOTPRS = TOTPRS + P
-                          Q = MAX(QVP(K,I,J),1.D-15)
-                          TH = TMK(K,I,J)* (1000.D0/P)**
-     +                         (GAMMA* (1.D0+GAMMAMD*Q))
-                          KLEV = KLEV + K
-                          TOTQVP = TOTQVP + Q
-                          TOTTHE = TOTTHE + TH
-                          KK = KK + 1
-                      END IF
-                  END DO
-                  SFTH = SFTMK(I,J)* (1000.D0/SFP(I,J))**
-     +                         (GAMMA* (1.D0+GAMMAMD*SFQVP(I,J)))
-                  KPAR1 = MKZH
-                  KPAR2 = MKZH
-c                Changed PAVG to be surface pressure
-                  PAVG = SFP(I,J)
-                  PRSPARI = SFP(I,J)
-                  GHTPARI = TER(I,J)
-c
-                  QVPPARI = (TOTQVP+SFQVP(I,J))/(KK+1)
-                  TMKPARI = ((TOTTHE+SFTH)/(KK+1))*
-     +                      (PAVG/1000.D0)** (GAMMA*
-     +                      (1.D0+GAMMAMD*QVPPARI))
-
-              END IF
-
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-              PGHT(I,J) = GHTPARI - TER(I,J)
-              DO KPAR = KPAR1,KPAR2
-c
-c   Calculate temperature and moisture properties of parcel
-c     (Note, qvppari and tmkpari already calculated for each case.)
-c
-                  GAMMAM = GAMMA* (1.D0+GAMMAMD*QVPPARI)
-                  CPM = CP* (1.D0+CPMD*QVPPARI)
-                  E = MAX(1.D-20,QVPPARI*PRSPARI/ (EPS+QVPPARI))
-                  TLCL = TLCLC1/ (LOG(TMKPARI**TLCLC2/E)-TLCLC3) +
-     +                   TLCLC4
-                  ETHPARI = TMKPARI* (1000.D0/PRSPARI)**
-     +                      (GAMMA* (1.D0+GAMMAMD*QVPPARI))*
-     +                      EXP((THTECON1/TLCL-THTECON2)*QVPPARI*
-     +                      (1.D0+THTECON3*QVPPARI))
-                  ZLCL = GHTPARI + (TMKPARI-TLCL)/ (GRAV/CPM)
-c
-c   Calculate buoyancy and relative height of lifted parcel at
-c   all levels, and store in bottom up arrays.  Add a level at the LCL,
-c   and at all points where buoyancy is zero.
-c
-C  for arrays that go bottom to top
-                  KK = 0
-                  ILCL = 0
-                  IF (GHTPARI.GE.ZLCL) THEN
-c
-c      initial parcel already saturated or supersaturated.
-c
-                          ILCL = 2
-                          KLCL = 1
-                  END IF
-                  DO K = KPAR,1,-1
-                   IF (PRS(K,I,J).LE.SFP(I,J)) THEN
-C  for arrays that go bottom to top
-   33                 KK = KK + 1
-C  model level is below LCL
-                      IF (GHT(K,I,J).LT.ZLCL) THEN
-                          QVPLIFT = QVPPARI
-                          TMKLIFT = TMKPARI - GRAV/CPM*
-     +                              (GHT(K,I,J)-GHTPARI)
-                          TMKENV = TMK(K,I,J)
-                          TVENV = VIRTUAL(TMK(K,I,J),QVP(K,I,J))
-                          TVLIFT = VIRTUAL(TMKLIFT,QVPLIFT)
-                          GHTLIFT = GHT(K,I,J)
-                      ELSE IF (GHT(K,I,J).GE.ZLCL .AND. ILCL.EQ.0) THEN
-c
-c     This model level and previous model level straddle the LCL,
-c     so first create a new level in the bottom-up array, at the LCL.
-c
-                          TMKLIFT = TLCL
-                          QVPLIFT = QVPPARI
-                          FACDEN = GHT(K,I,J) - GHT(K+1,I,J)
-                          FAC1 = (ZLCL-GHT(K+1,I,J))/FACDEN
-                          FAC2 = (GHT(K,I,J)-ZLCL)/FACDEN
-                          TMKENV = TMK(K+1,I,J)*FAC2 + TMK(K,I,J)*FAC1
-                          QVPENV = QVP(K+1,I,J)*FAC2 + QVP(K,I,J)*FAC1
-                          TVENV = VIRTUAL(TMKENV,QVPENV)
-                          TVLIFT = VIRTUAL(TMKLIFT,QVPLIFT)
-                          GHTLIFT = ZLCL
-                          ILCL = 1
-                      ELSE
-                          TMKLIFT = TONPSADIABAT(ETHPARI,PRS(K,I,J),
-     +                              PSADITHTE,PSADIPRS,PSADITMK,GAMMA)
-                          ESLIFT = EZERO*EXP(ESLCON1* (TMKLIFT-CELKEL)/
-     +                             (TMKLIFT-ESLCON2))
-                          QVPLIFT = EPS*ESLIFT/ (PRS(K,I,J)-ESLIFT)
-                          TMKENV = TMK(K,I,J)
-                          TVENV = VIRTUAL(TMK(K,I,J),QVP(K,I,J))
-                          TVLIFT = VIRTUAL(TMKLIFT,QVPLIFT)
-                          GHTLIFT = GHT(K,I,J)
-                      END IF
-C  buoyancy
-                      BUOY(KK) = GRAV* (TVLIFT-TVENV)/TVENV
-                      ZREL(KK) = GHTLIFT - GHTPARI
-                      PTMP(KK) = TMKENV
-                      IF ((KK.GT.1).AND.
-     +                    (BUOY(KK)*BUOY(KK-1).LT.0.0D0)) THEN
-c
-c   Parcel ascent curve crosses sounding curve, so create a new level
-c   in the bottom-up array at the crossing.
-c
-                          KK = KK + 1
-                          BUOY(KK) = BUOY(KK-1)
-                          ZREL(KK) = ZREL(KK-1)
-                          BUOY(KK-1) = 0.D0
-                          ZREL(KK-1) = ZREL(KK-2) +
-     +                                 BUOY(KK-2)/ (BUOY(KK-2)-
-     +                                 BUOY(KK))* (ZREL(KK)-ZREL(KK-2))
-                      END IF
-                      IF (ILCL.EQ.1) THEN
-                          KLCL = KK
-                          ILCL = 2
-                          GO TO 33
-                      END IF
-                    END IF
-                  END DO
-                  KMAX = KK
-
-c                  IF (KMAX.GT.150) THEN
-c                      print *,
-c     +                  'capecalc3d: kmax got too big. kmax=',KMAX
-c                      STOP
-c                  END IF
-
-
-c
-c   If no LCL was found, set klcl to kmax.  It is probably not really
-c   at kmax, but this will make the rest of the routine behave
-c   properly.
-c
-                  IF (ILCL.EQ.0) KLCL=KMAX
-c
-c   Get the accumulated buoyant energy from the parcel's starting
-c   point, at all levels up to the top level.
-c
-                  BENACCUM(1) = 0.0D0
-                  BENACCUM2(1) = 0.0D0
-                  PAREA(1) = 0.0D0
-                  NAREA(1) = 0.0D0
-                  BENAMIN = 0.0D0
-                  BENAMIN1 = 0.0D0
-                  DO K = 2,KMAX
-                      IF (I3DFLAG.EQ.1) THEN
-                          DZ = ZREL(K) - ZREL(K-1)
-                          BENACCUM(K) = BENACCUM(K-1) +
-     +                         .5D0*DZ* (BUOY(K-1)+BUOY(K))
-                      ELSE IF ((I3DFLAG.EQ.4).OR.(I3DFLAG.EQ.5)) THEN
-                          IF ((ZREL(K)-TER(I,J)).LE.3000.D0) THEN
-                             DZ = ZREL(K) - ZREL(K-1)
-                             BENACCUM(K) = BENACCUM(K-1) +
-     +                         .5D0*DZ* (BUOY(K-1)+BUOY(K)) 
-                          ELSE
-                             BENACCUM(K) = BENACCUM(K-1)
-                          END IF
-                      ELSE IF (I3DFLAG.EQ.6) THEN
-                          IF (((PTMP(K)).GE.253.15D0).AND.
-     &                         ((PTMP(K)).LE.273.15D0)) THEN
-                               DZ = ZREL(K) - ZREL(K-1)
-                               BENACCUM(K) = BENACCUM(K-1) +
-     +                           .5D0*DZ* (BUOY(K-1)+BUOY(K))
-                          ELSE
-                             BENACCUM(K) = BENACCUM(K-1)
-                          END IF
-                      ELSE
-                          DZ = ZREL(K) - ZREL(K-1)
-                          BENACCUM(K) = BENACCUM(K-1) +
-     +                         .5D0*DZ* (BUOY(K-1)+BUOY(K))
-                      END IF
-                      BENAMIN = MIN(BENAMIN,BENACCUM(K))
-                      IF (BUOY(K).LE.0.0D0) THEN
-                          BENACCUM2(K) = BENAMIN
-                          DZ = ZREL(K) - ZREL(K-1)
-                          NAREA(K)=NAREA(K-1)-ABS(BENACCUM(K)
-     +                            - BENACCUM(K-1))
-                          PAREA(K) = PAREA(K-1)
-                      ELSE IF (BUOY(K).GT.0.0D0) THEN
-                          PAREA(K)=PAREA(K-1)+BENACCUM(K)-BENACCUM(K-1)
-                          NAREA(K) = NAREA(K-1)
-                      END IF
-              END DO
-c
-c     Determine equilibrium level (EL), which we define as the highest
-c     level of non-negative buoyancy above the LCL. Note, this may be
-c     the top level if the parcel is still buoyant there.
-c
-                  DO K = KMAX,KLCL,-1
-
-                      IF (BUOY(K).GE.0.D0) THEN
-C  k of equilibrium level
-                          KEL = K
-                          GO TO 50
-                      END IF
-                  END DO
-c
-c   If we got through that loop, then there is no non-negative
-c   buoyancy above the LCL in the sounding.  In these situations,
-c   both CAPE and CIN will be set to -0.1 J/kg. (See below about
-c   missing values in V6.1.0). Also, where CAPE is
-c   non-zero, CAPE and CIN will be set to a minimum of +0.1 J/kg, so
-c   that the zero contour in either the CIN or CAPE fields will
-c   circumscribe regions of non-zero CAPE.
-c
-c   In V6.1.0 of NCL, we added a _FillValue attribute to the return
-c   value of this function. At that time we decided to change -0.1 
-c   to a more appropriate missing value, which is passed into this 
-c   routine as CMSG.
-c
-c                 CAPE(I,J,KPAR) = -0.1D0
-c                 CIN(I,J,KPAR) = -0.1D0
-c              set missing values to zero instead of -0.1
-                  CMSG = 0.0D0
-                  CAPE(I,J) = CMSG
-                  CIN(I,J)  = CMSG
-                  KLFC = KMAX
-c
-                  GO TO 102
-c
-   50             CONTINUE
-c
-c   If there is an equilibrium level, then CAPE is positive.  We'll
-c   define the level of free convection (LFC) as the point below the
-c   EL, but at or above the LCL, where accumulated buoyant energy is a
-c   minimum.  The net positive area (accumulated buoyant energy) from
-c   the LFC up to the EL will be defined as the CAPE, and the net
-c   negative area (negative of accumulated buoyant energy) from the
-c   parcel starting point to the LFC will be defined as the convective
-c   inhibition (CIN).
-c
-c   First get the LFC according to the above definition.
-c
-                  BENAMIN = 9D9
-                  KLFC = KMAX
-                  DO K = KLCL,KEL 
-                      IF (BENACCUM(K).LE.BENAMIN) THEN
-                          BENAMIN = BENACCUM(K)
-                          KLFC = K
-                      END IF
-                  END DO
-
-c
-c   Now we can assign values to cape and cin
-c
-                   CAPE(I,J) = MAX(PAREA(KEL),0.0D0)
-                   CIN(I,J) = MAX(ABS(NAREA(KEL)),0.0D0)
-                   IF (CAPE(I,J).EQ.0.0D0) CIN(I,J) = 0.0D0
-c
-c   In V6.1.0 of NCL, we added a _FillValue attribute to the return
-c   value of this function. At that time we decided to change -0.1 
-c   to a more appropriate missing value, which is passed into this 
-c   routine as CMSG.
-c
-  102             CONTINUE
-c
-              END DO
-c
-C  meters AGL
-              LCL(I,J) = (ZREL(KLCL)+(GHTPARI))-TER(I,J)
-C  meters AGL
-              IF (CAPE(I,J).GT.0.D0) THEN
-
-                 LFC(I,J) = (ZREL(KLFC)+(GHTPARI)) - TER(I,J)
-                 EL(I,J) = (ZREL(KEL)+(GHTPARI)) - TER(I,J)
-                 LCLT(I,J) = TLCL-273.15D0
-                 ELT(I,J) = PTMP(KEL)-273.15D0
-              ELSE
-                 LFC(I,J) = -9999.D0
-                 EL(I,J) = 0.D0
-                 LCLT(I,J) = TLCL-273.15D0
-                 ELT(I,J) = SFTMK(I,J)-273.15D0 
-              END IF
-
-              IF (LCL(I,J).LT.0.D0) LCL(I,J) = 0.D0
-              IF (LFC(I,J).LT.0.D0) LFC(I,J) = 0.D0
-              IF (EL(I,J).LT.0.D0) EL(I,J) = 0.D0
-c
-          END DO
+           CAPE(I,J)=CAPEOUT
+           CIN(I,J)=CINOUT
+           LCL(I,J)=LCLOUT
+           LFC(I,J)=LFCOUT
+           EL(I,J)=ELOUT
+           PGHT(I,J)=PGHTOUT
+           LCLT(I,J)=LCLTOUT
+           ELT(I,J)=ELTOUT
+c        
+         END DO
       END DO
 c
       RETURN
       END
+	  
+c-------------------------------------------------------------------
+c     SUBROUTINE EFFECTIVELAYER3D(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,
+c    +     SFQVP,PSAFILE,EFFBOTP,EFFTOPP,EFFBOTZ,EFFTOPZ,
+c    +     MIY,MJX,MKZH)
+c
+c INPUT:
+c---------
+c PRS(MKZH,MJX,MIY): Pressure levels (hPa)
+c TMK(MKZH,MJX,MIY): Temperature on levels (K)
+c QVP(MKZH,MJX,MIY): Mixing ratio (kg/kg)
+c GHT(MKZH,MJX,MIY): Geopotential height (m)
+c      TER(MJX,MIY): Terrain height (m)
+c      SFP(MJX,MIY): Surface pressure (hPa)
+c    SFTMK(MJX,MIY): Near-surface temperature (e.g., 2m) (K)
+c    SFQVP(MJX,MIY): Near-surface mixing ratio (e.g., 2m) (kg/kg)
+c     
+c
+c OUTPUT:
+c---------
+c
+c     EFFBOTP(MJX,MIY): Effective Layer Bottom (Pa)
+c     EFFTOPP(MJX,MIY): Effective Layer Top (Pa)
+c     EFFBOTZ(MJX,MIY): Effective Layer Bottom (m)
+c     EFFTOPZ(MJX,MIY): Effective Layer Top (m)
+c
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+c NOTE: This routine does not handle missing values (they will be 
+c       passed in as if they were real values).
+c!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+
+c !INTERFACE:
+c ------------------------------------------------------------------
+C NCLFORTSTART
+c
+      SUBROUTINE EFFECTIVELAYER3D(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,
+     +     SFQVP,PSAFILE,EFFBOTP,EFFTOPP,EFFBOTZ,EFFTOPZ,
+     +     MIY,MJX,MKZH)
+      IMPLICIT NONE
+      INTEGER MIY,MJX,MKZH
+      DOUBLE PRECISION PRS(MKZH,MIY,MJX)
+      DOUBLE PRECISION TMK(MKZH,MIY,MJX)
+      DOUBLE PRECISION QVP(MKZH,MIY,MJX)
+      DOUBLE PRECISION GHT(MKZH,MIY,MJX)
+      DOUBLE PRECISION TER(MIY,MJX)
+      DOUBLE PRECISION SFP(MIY,MJX)
+      DOUBLE PRECISION SFTMK(MIY,MJX)
+      DOUBLE PRECISION SFQVP(MIY,MJX)
+      DOUBLE PRECISION EFFBOTP(MIY,MJX)
+      DOUBLE PRECISION EFFTOPP(MIY,MJX)
+      DOUBLE PRECISION EFFBOTZ(MIY,MJX)
+      DOUBLE PRECISION EFFTOPZ(MIY,MJX)
+      CHARACTER*(*) PSAFILE
+C NCLEND
+c Local variables
+      intent(out) EFFBOTP,EFFTOPP,EFFBOTZ,EFFTOPZ
+      INTEGER I,J,K,KPAR1,KPAR2,I3DFLAG
+      INTEGER KLCLOUT,KLFCOUT,KELOUT
+      INTEGER LAYERSTART,LAYERDONE
+      DOUBLE PRECISION CAPEOUT,CINOUT,LCLOUT,LFCOUT,ELOUT
+      DOUBLE PRECISION PGHTOUT,LCLTOUT,ELTOUT
+      DOUBLE PRECISION QVPPARI,TMKPARI,PRSPARI,GHTPARI
+      DOUBLE PRECISION PSADITHTE(150),PSADIPRS(150)
+      DOUBLE PRECISION PSADITMK(150,150)
+      DOUBLE PRECISION CAPETHRESH,CINTHRESH
+
+      CAPETHRESH = 100.D0
+      CINTHRESH = 250.D0
+c	  We use the surface CAPE for this calculation
+      I3DFLAG = 0
+
+c     Load the pseudoadiabat lookup table once for the full domain.
+      CALL DLOOKUP_TABLE(PSADITHTE,PSADIPRS,PSADITMK,PSAFILE)
+
+      DO J = 1,MJX
+         DO I = 1,MIY
+            EFFBOTP(I,J) = -9999.D0
+            EFFTOPP(I,J) = -9999.D0
+            EFFBOTZ(I,J) = -9999.D0
+            EFFTOPZ(I,J) = -9999.D0
+            LAYERSTART = 0
+            LAYERDONE = 0
+
+c           First candidate is the near-surface parcel.
+            IF ((SFP(I,J).GT.0.D0).AND.
+     +          (SFTMK(I,J).GT.150.D0).AND.
+     +          (SFTMK(I,J).LT.350.D0).AND.
+     +          (SFQVP(I,J).GE.0.D0)) THEN
+               KPAR1 = MKZH
+               KPAR2 = MKZH
+               QVPPARI = SFQVP(I,J)
+               TMKPARI = SFTMK(I,J)
+               PRSPARI = SFP(I,J)
+               GHTPARI = TER(I,J)
+
+               CALL PARCELCAPE(PRS,TMK,QVP,GHT,TER,SFP,SFTMK,
+     +              I3DFLAG,I,J,MIY,MJX,MKZH,KPAR1,KPAR2,
+     +              QVPPARI,TMKPARI,PRSPARI,GHTPARI,PSADITHTE,
+     +              PSADIPRS,PSADITMK,CAPEOUT,CINOUT,LCLOUT,
+     +              LFCOUT,ELOUT,PGHTOUT,LCLTOUT,ELTOUT,
+     +              KLCLOUT,KLFCOUT,KELOUT)
+
+               IF ((CAPEOUT.GE.CAPETHRESH).AND.
+     +             (CINOUT.LE.CINTHRESH)) THEN
+                  LAYERSTART = 1
+                  EFFBOTP(I,J) = SFP(I,J)
+                  EFFBOTZ(I,J) = 0.D0
+                  EFFTOPP(I,J) = SFP(I,J)
+                  EFFTOPZ(I,J) = 0.D0
+               END IF
+            END IF
+
+c           Model levels are stored top-down: MKZH is lowest.
+c           Skip below-ground or levels that will be invalid
+            DO K = MKZH,1,-1
+               IF (LAYERDONE.EQ.0) THEN
+                  IF ((PRS(K,I,J).GT.0.D0).AND.
+     +                (PRS(K,I,J).LE.SFP(I,J)).AND.
+     +                (TMK(K,I,J).GT.150.D0).AND.
+     +                (TMK(K,I,J).LT.350.D0).AND.
+     +                (QVP(K,I,J).GE.0.D0).AND.
+     +                (GHT(K,I,J).GE.TER(I,J))) THEN
+                     KPAR1 = K
+                     KPAR2 = K
+                     QVPPARI = QVP(K,I,J)
+                     TMKPARI = TMK(K,I,J)
+                     PRSPARI = PRS(K,I,J)
+                     GHTPARI = GHT(K,I,J)
+
+                     CALL PARCELCAPE(PRS,TMK,QVP,GHT,TER,SFP,
+     +                    SFTMK,I3DFLAG,I,J,MIY,MJX,MKZH,
+     +                    KPAR1,KPAR2,QVPPARI,TMKPARI,PRSPARI,
+     +                    GHTPARI,PSADITHTE,PSADIPRS,PSADITMK,
+     +                    CAPEOUT,CINOUT,LCLOUT,LFCOUT,ELOUT,
+     +                    PGHTOUT,LCLTOUT,ELTOUT,KLCLOUT,
+     +                    KLFCOUT,KELOUT)
+
+                     IF ((CAPEOUT.GE.CAPETHRESH).AND.
+     +                   (CINOUT.LE.CINTHRESH)) THEN
+                        IF (LAYERSTART.EQ.0) THEN
+                           LAYERSTART = 1
+                           EFFBOTP(I,J) = PRS(K,I,J)
+                           EFFBOTZ(I,J) = GHT(K,I,J)-TER(I,J)
+                        END IF
+                        EFFTOPP(I,J) = PRS(K,I,J)
+                        EFFTOPZ(I,J) = GHT(K,I,J)-TER(I,J)
+                     ELSE IF (LAYERSTART.EQ.1) THEN
+c                       First failure above the layer ends the layer.
+                        LAYERDONE = 1
+                     END IF
+                  END IF
+               END IF
+            END DO
+         END DO
+      END DO
+
+      RETURN
+      END
+	  
 c                                                                     c
 c*********************************************************************c
 c                                                                     c
@@ -789,5 +1220,59 @@ c ------------------------------------------------------------------
       DOUBLE PRECISION EPS
       EPS = 0.622D0
       VIRTUAL = TEMP* (EPS+RATMIX)/ (EPS* (1.D0+RATMIX))
+      RETURN
+      END
+
+c======================================================================
+c !IROUTINE: WETBULB -- Calculate wet bulb temperature (K)
+c
+c !DESCRIPTION:
+c
+c This function returns the approximate wetbulb temperature given
+c  thhe temperature, pressure, and specific humidity of water vapor.
+c
+c !INPUT:
+c  TEMP    - Temperature (K)
+c  PRES    - Pressure (hPa)
+c  QV      - Specific Humidity - Vapor (kg/kg)
+c 
+c !OUTPUT:
+c  TW      - Wet-bulb Temperature (K)
+c======================================================================
+      DOUBLE PRECISION FUNCTION WETBULB(TEMP,PRES,QV)
+
+      IMPLICIT NONE
+
+      DOUBLE PRECISION TEMP,PRES,QV
+      DOUBLE PRECISION E,TDC,TC,TWBC
+      DOUBLE PRECISION EPS
+
+      EPS = 0.622D0
+c      E = QV*PRES/(EPS+QV)
+      E = (QV*(PRES*100D0))/EPS
+c----------------------------------------------------------------
+c Dewpoint from Bolton (1980)
+c TDC returned in Celsius
+c----------------------------------------------------------------
+      TDC = (243.5D0*LOG(MAX(E,0.001D0)/6.112D0))
+     +     /(17.67D0-LOG(MAX(E,0.001D0)/6.112D0))
+      TC = TEMP - 273.15D0
+
+c----------------------------------------------------------------
+c Stull (2011) wet bulb approximation
+c Accurate to ~1C
+c----------------------------------------------------------------
+      TWBC = TC*
+     +       ATAN(0.151977D0*
+     +       SQRT(TDC+8.313659D0))
+     +       +ATAN(TC+TDC)
+     +       -ATAN(TDC-1.676331D0)
+     +       +0.00391838D0*
+     +       TDC*SQRT(TDC)*
+     +       ATAN(0.023101D0*TDC)
+     +       -4.686035D0
+
+      WETBULB = TWBC + 273.15D0
+
       RETURN
       END
